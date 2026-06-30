@@ -20,7 +20,7 @@
         >
           {{ isEraser ? 'Eraser ON' : 'Use Eraser' }}
         </button>
-        <button @click="clearCanvas" class="ui-button button-clear">
+        <button @click="handleClear" class="ui-button button-clear">
           Clear
         </button>
       </div>
@@ -73,6 +73,7 @@
 
 <script setup>
 import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { saveCanvasState, loadCanvasState, clearStorageState } from '../../lib/storage.js'
 
 const canvasRef = ref(null)
 let ctx = null
@@ -94,6 +95,15 @@ const resizeAndSyncCanvas = () => {
   const canvas = canvasRef.value
   if (!canvas) return
 
+  // Temporarily backup the old canvas content before resizing destroys it
+  const backupCanvas = document.createElement('canvas')
+  backupCanvas.width = canvas.width
+  backupCanvas.height = canvas.height
+  const backupCtx = backupCanvas.getContext('2d')
+  if (backupCtx) {
+    backupCtx.drawImage(canvas, 0, 0)
+  }
+
   const dpr = window.devicePixelRatio || 1
   const parentElement = canvas.parentElement
   const width = parentElement.clientWidth
@@ -108,11 +118,20 @@ const resizeAndSyncCanvas = () => {
   ctx.scale(dpr, dpr)
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
+
+  // Restore the backed-up drawings onto the newly scaled canvas plane
+  if (backupCanvas.width > 0 && backupCanvas.height > 0) {
+    ctx.drawImage(backupCanvas, 0, 0, backupCanvas.width / dpr, backupCanvas.height / dpr)
+  }
 }
 
 onMounted(async () => {
   await nextTick()
   resizeAndSyncCanvas()
+  
+  // Restore canvas drawing history layout configuration from storage
+  loadCanvasState(canvasRef.value, ctx)
+
   window.addEventListener('resize', resizeAndSyncCanvas)
   window.addEventListener('orientationchange', resizeAndSyncCanvas)
 })
@@ -158,6 +177,8 @@ const handleTouchMove = (event) => {
 
 const handleTouchEnd = () => {
   isDrawing.value = false
+  // Compress and stream state changes directly to the persistent storage layer
+  saveCanvasState(canvasRef.value)
 }
 
 const selectColor = (color) => {
@@ -169,18 +190,28 @@ const toggleEraser = () => {
   isEraser.value = !isEraser.value
 }
 
-const clearCanvas = () => {
+const handleClear = () => {
   if (!ctx || !canvasRef.value) return
   const canvas = canvasRef.value
   const dpr = window.devicePixelRatio || 1
   ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr)
+  clearStorageState()
 }
 </script>
 
 <style scoped>
 /* ==========================================================================
-   1. STRUCTURE & VIEWPORT RESET
+   1. GLOBAL NATIVE FONTS & VIEWPORT SETUP
    ========================================================================== */
+.app-viewport,
+.app-title,
+.ui-button,
+.slider-readout {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
 .app-viewport {
   position: fixed;
   top: 0;
@@ -195,7 +226,7 @@ const clearCanvas = () => {
   box-sizing: border-box;
 }
 
-/* Force modern mobile app dynamic viewport limits */
+/* Force mobile browser full dynamic screen limits */
 @supports (-webkit-touch-callout: none) {
   .app-viewport {
     height: -webkit-fill-available;
@@ -345,13 +376,13 @@ canvas {
   gap: 14px;
   overflow-x: auto;
   padding: 4px 2px;
-  scrollbar-width: none; /* Firefox layout */
-  -ms-overflow-style: none; /* IE fallback */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   -webkit-overflow-scrolling: touch;
 }
 
 .palette-swiper::-webkit-scrollbar {
-  display: none; /* Chrome/Safari hidden strip */
+  display: none;
 }
 
 .swatch-circle {
@@ -378,22 +409,5 @@ canvas {
   border: 2px solid #ffffff;
   mix-blend-mode: difference;
 }
-
-/* Add this right at the top of your <style scoped> section */
-
-.app-viewport,
-.app-title,
-.ui-button,
-.slider-readout {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
-
-/* Optional: Clean typography adjustment for your header text */
-.app-title {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
 </style>
 
