@@ -1,1 +1,1 @@
-# Android Hybrid Mobile Template Asset
+# Android Hybrid Mobile Paint Applet
